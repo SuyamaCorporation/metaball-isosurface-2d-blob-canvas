@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>メタボール 等値面 2D ブロブ Canvas</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #050510; color: #e2e8f0; }
+  canvas { display: block; border-radius: 12px; cursor: crosshair; }
+  input[type=range] { -webkit-appearance: none; background: #1e1a3a; height: 6px; border-radius: 3px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; background: #7c3aed; border-radius: 50%; cursor: pointer; }
+  .ctrl-panel { background: #0f0a2a; border: 1px solid #2d1f5a; border-radius: 12px; padding: 14px; }
+  .scheme-btn { border: 2px solid #2d1f5a; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 12px; background: #0f0a2a; color: #94a3b8; transition: all 0.2s; }
+  .scheme-btn.active { border-color: #7c3aed; background: #1e0a4a; color: #c4b5fd; }
+</style>
+</head>
+<body class="min-h-screen p-4">
+<h1 class="text-3xl font-bold text-center mb-1" style="color:#c4b5fd;">🫧 メタボール 2D ブロブ</h1>
+<p class="text-center text-sm text-purple-400 mb-4">有機的に融合するメタボールの可視化</p>
+
+<div class="flex flex-wrap gap-4 justify-center">
+  <div>
+    <canvas id="c" width="620" height="480"></canvas>
+    <div class="flex gap-3 mt-2 justify-center text-sm text-purple-300">
+      <span>クリックで新しいブロブを追加</span>
+      <span>|</span>
+      <span>ブロブ数: <span id="blobCount">6</span></span>
+    </div>
+  </div>
+
+  <div class="w-56">
+    <div class="ctrl-panel mb-3">
+      <h3 class="text-sm font-bold text-purple-400 mb-3">🎛 コントロール</h3>
+      <div class="mb-3">
+        <label class="text-xs text-slate-400">ブロブ数: <span id="countVal">6</span></label>
+        <input type="range" id="countSlider" min="2" max="12" value="6" class="w-full mt-1"
+          oninput="setBlobCount(+this.value)">
+      </div>
+      <div class="mb-3">
+        <label class="text-xs text-slate-400">閾値: <span id="threshVal">1.0</span></label>
+        <input type="range" id="threshSlider" min="5" max="25" value="10" class="w-full mt-1"
+          oninput="threshold=this.value/10; document.getElementById('threshVal').textContent=threshold.toFixed(1)">
+      </div>
+      <div class="mb-3">
+        <label class="text-xs text-slate-400">速度: <span id="speedVal">1.0</span></label>
+        <input type="range" id="speedSlider" min="1" max="50" value="10" class="w-full mt-1"
+          oninput="speedMult=this.value/10; document.getElementById('speedVal').textContent=speedMult.toFixed(1)">
+      </div>
+      <div class="mb-2">
+        <label class="text-xs text-slate-400">ブロブサイズ: <span id="sizeVal">60</span></label>
+        <input type="range" id="sizeSlider" min="20" max="120" value="60" class="w-full mt-1"
+          oninput="blobRadius=+this.value; document.getElementById('sizeVal').textContent=blobRadius">
+      </div>
+    </div>
+
+    <div class="ctrl-panel mb-3">
+      <h3 class="text-sm font-bold text-purple-400 mb-2">🎨 カラースキーム</h3>
+      <div class="flex flex-wrap gap-1">
+        <button onclick="setScheme('rainbow')" class="scheme-btn active" id="btn-rainbow">🌈 虹</button>
+        <button onclick="setScheme('ocean')" class="scheme-btn" id="btn-ocean">🌊 海</button>
+        <button onclick="setScheme('fire')" class="scheme-btn" id="btn-fire">🔥 炎</button>
+        <button onclick="setScheme('neon')" class="scheme-btn" id="btn-neon">💜 ネオン</button>
+      </div>
+    </div>
+
+    <div class="ctrl-panel mb-3">
+      <div class="flex gap-2">
+        <button onclick="togglePause()" id="pauseBtn" class="flex-1 bg-purple-800 hover:bg-purple-700 text-white text-sm py-1 rounded">⏸ 停止</button>
+        <button onclick="resetBlobs()" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-sm py-1 rounded">🔄 リセット</button>
+      </div>
+    </div>
+
+    <div class="ctrl-panel text-xs text-slate-500">
+      <strong class="text-slate-400">原理:</strong><br>
+      各ピクセルで全ブロブの<br>
+      <code class="text-purple-300">Σ r²/d²</code> を計算し<br>
+      閾値超で「内部」と判定。
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let blobs = [];
+let threshold = 1.0, speedMult = 1.0, blobRadius = 60;
+let colorScheme = 'rainbow';
+let paused = false;
+let animId = null;
+
+function makeBlobAt(x, y) {
+  const angle = Math.random()*Math.PI*2;
+  const speed = 0.3 + Math.random()*0.7;
+  return { x, y, vx: Math.cos(angle)*speed, vy: Math.sin(angle)*speed, r: blobRadius*0.8 + Math.random()*blobRadius*0.4 };
+}
+
+function initBlobs(count) {
+  blobs = [];
+  for (let i=0;i<count;i++) {
+    blobs.push(makeBlobAt(80+Math.random()*(W-160), 80+Math.random()*(H-160)));
+  }
+  document.getElementById('blobCount').textContent = blobs.length;
+}
+
+function setBlobCount(n) {
+  document.getElementById('countVal').textContent = n;
+  while (blobs.length < n) blobs.push(makeBlobAt(W/2+Math.random()*100-50, H/2+Math.random()*100-50));
+  while (blobs.length > n) blobs.pop();
+  document.getElementById('blobCount').textContent = blobs.length;
+}
+
+canvas.addEventListener('click', e => {
+  const rect = canvas.getBoundingClientRect();
+  const scX = W/rect.width, scY = H/rect.height;
+  const x = (e.clientX-rect.left)*scX, y = (e.clientY-rect.top)*scY;
+  blobs.push(makeBlobAt(x, y));
+  document.getElementById('blobCount').textContent = blobs.length;
+  document.getElementById('countSlider').value = blobs.length;
+  document.getElementById('countVal').textContent = blobs.length;
+});
+
+function fieldAt(x, y) {
+  let sum = 0;
+  for (const b of blobs) {
+    const dx = x - b.x, dy = y - b.y;
+    const d2 = dx*dx + dy*dy;
+    if (d2 < 1) return 999;
+    sum += (b.r * b.r) / d2;
+  }
+  return sum;
+}
+
+function getColor(field) {
+  const t = Math.min(field / (threshold * 3), 1);
+  if (colorScheme === 'rainbow') {
+    const h = (1-t) * 270;
+    return [hslR(h,1,0.5), hslG(h,1,0.5), hslB(h,1,0.5)];
+  }
+  if (colorScheme === 'ocean') {
+    const r=Math.floor(t*30), g=Math.floor(50+t*150), b=Math.floor(150+t*105);
+    return [r,g,b];
+  }
+  if (colorScheme === 'fire') {
+    const r=Math.floor(255*Math.min(t*3,1));
+    const g=Math.floor(255*Math.max(0,Math.min((t-0.3)*2,1)));
+    const b=Math.floor(255*Math.max(0,Math.min((t-0.7)*3,1)));
+    return [r,g,b];
+  }
+  if (colorScheme === 'neon') {
+    const r=Math.floor(100*t+80*Math.sin(t*6));
+    const g=Math.floor(50*t);
+    const b=Math.floor(200+55*t);
+    return [Math.min(255,Math.abs(r)),Math.min(255,g),Math.min(255,b)];
+  }
+  return [128,128,128];
+}
+
+function hslR(h,s,l){const[r]=hslToRgb(h/360,s,l);return r;}
+function hslG(h,s,l){const[,g]=hslToRgb(h/360,s,l);return g;}
+function hslB(h,s,l){const[,,b]=hslToRgb(h/360,s,l);return b;}
+function hslToRgb(h,s,l){let r,g,b;if(s===0){r=g=b=l;}else{const q=l<0.5?l*(1+s):l+s-l*s,p=2*l-q;r=hue2rgb(p,q,h+1/3);g=hue2rgb(p,q,h);b=hue2rgb(p,q,h-1/3);}return[Math.round(r*255),Math.round(g*255),Math.round(b*255)];}
+function hue2rgb(p,q,t){if(t<0)t+=1;if(t>1)t-=1;if(t<1/6)return p+(q-p)*6*t;if(t<1/2)return q;if(t<2/3)return p+(q-p)*(2/3-t)*6;return p;}
+
+const STEP = 3;
+
+function render() {
+  const img = ctx.createImageData(W, H);
+  const d = img.data;
+
+  for (let py=0; py<H; py+=STEP) {
+    for (let px=0; px<W; px+=STEP) {
+      const f = fieldAt(px+STEP/2, py+STEP/2);
+      let r,g,b;
+      if (f >= threshold) {
+        [r,g,b] = getColor(f);
+      } else {
+        const bg = Math.floor(f/threshold*30);
+        r=bg; g=bg; b=bg+20;
+      }
+      for (let dy=0;dy<STEP&&py+dy<H;dy++) {
+        for (let dx=0;dx<STEP&&px+dx<W;dx++) {
+          const idx=((py+dy)*W+(px+dx))*4;
+          d[idx]=r; d[idx+1]=g; d[idx+2]=b; d[idx+3]=255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Draw blob centers (subtle)
+  blobs.forEach(b => {
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 4, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fill();
+  });
+}
+
+function update() {
+  blobs.forEach(b => {
+    b.x += b.vx * speedMult;
+    b.y += b.vy * speedMult;
+    if (b.x < 0 || b.x > W) b.vx *= -1;
+    if (b.y < 0 || b.y > H) b.vy *= -1;
+    b.x = Math.max(0, Math.min(W, b.x));
+    b.y = Math.max(0, Math.min(H, b.y));
+  });
+}
+
+function loop() {
+  if (!paused) { update(); render(); }
+  animId = requestAnimationFrame(loop);
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('pauseBtn').textContent = paused ? '▶ 再開' : '⏸ 停止';
+}
+
+function resetBlobs() {
+  const n = parseInt(document.getElementById('countSlider').value);
+  initBlobs(n);
+}
+
+function setScheme(s) {
+  colorScheme = s;
+  document.querySelectorAll('.scheme-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('btn-'+s).classList.add('active');
+}
+
+initBlobs(6);
+loop();
+</script>
+</body>
+</html>
